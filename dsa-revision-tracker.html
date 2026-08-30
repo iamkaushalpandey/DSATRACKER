@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>DSA Revision Scheduler</title>
+<style>
+  :root{
+    --bg:#0f1117; --card:#181b24; --border:#2a2e3a; --text:#e8e9ed; --muted:#8b90a0;
+    --accent:#6ee7b7; --warn:#fbbf24; --danger:#f87171; --blank:#7c9eff;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;padding:24px;}
+  h1{font-size:20px;margin:0 0 4px;}
+  p.sub{color:var(--muted);font-size:13px;margin:0 0 20px;}
+  .add-row{display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap;}
+  input,select,button{background:var(--card);border:1px solid var(--border);color:var(--text);
+    padding:9px 12px;border-radius:8px;font-size:13px;}
+  input{flex:1;min-width:160px;}
+  button{cursor:pointer;background:var(--accent);color:#0f1117;font-weight:600;border:none;}
+  button:hover{opacity:.85;}
+  .stats{display:flex;gap:10px;margin-bottom:18px;}
+  .stat{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 16px;font-size:13px;}
+  .stat b{display:block;font-size:18px;}
+  .section-title{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin:18px 0 8px;}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 14px;
+    margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;}
+  .card.due{border-color:var(--warn);}
+  .card.overdue{border-color:var(--danger);}
+  .info{flex:1;}
+  .name{font-weight:600;font-size:14px;}
+  .meta{color:var(--muted);font-size:11px;margin-top:2px;}
+  .badge{font-size:10px;padding:3px 8px;border-radius:20px;font-weight:600;white-space:nowrap;}
+  .badge.d3{background:#2a3a5c;color:var(--blank);}
+  .badge.d10{background:#3a3120;color:var(--warn);}
+  .badge.d25{background:#3a2323;color:var(--danger);}
+  .badge.done{background:#1e3a2e;color:var(--accent);}
+  .actions{display:flex;gap:6px;}
+  .actions button{padding:6px 10px;font-size:11px;}
+  .revise-btn{background:var(--blank);color:#0f1117;}
+  .del-btn{background:transparent;border:1px solid var(--border);color:var(--muted);}
+  .empty{color:var(--muted);font-size:13px;text-align:center;padding:20px;}
+  #loading{color:var(--muted);font-size:13px;}
+</style>
+</head>
+<body>
+<h1>🔁 DSA Revision Scheduler</h1>
+<p class="sub">Solve → auto-scheduled at Day 3 / Day 10 / Day 25 → blank-editor recall.</p>
+
+<div class="add-row">
+  <input id="pname" placeholder="Problem name (e.g. Two Sum)">
+  <input id="ptag" placeholder="Topic (e.g. Arrays)" style="max-width:140px;">
+  <button onclick="addProblem()">+ Add solved problem</button>
+</div>
+
+<div class="stats" id="stats"></div>
+
+<div id="loading">Loading...</div>
+<div id="dueSection" style="display:none;">
+  <div class="section-title">Due for revision</div>
+  <div id="dueList"></div>
+  <div class="section-title">Upcoming</div>
+  <div id="upcomingList"></div>
+  <div class="section-title">All revised</div>
+  <div id="doneList"></div>
+</div>
+
+<script>
+const DAY = 86400000;
+const STAGES = [3,10,25]; // days after solve date
+
+let problems = [];
+
+async function load(){
+  try{
+    const res = await window.storage.get('problems');
+    problems = res ? JSON.parse(res.value) : [];
+  }catch(e){ problems = []; }
+  render();
+  document.getElementById('loading').style.display='none';
+  document.getElementById('dueSection').style.display='block';
+}
+
+async function save(){
+  await window.storage.set('problems', JSON.stringify(problems));
+}
+
+function addProblem(){
+  const name = document.getElementById('pname').value.trim();
+  const tag = document.getElementById('ptag').value.trim() || 'General';
+  if(!name) return;
+  const solvedOn = Date.now();
+  problems.push({
+    id: 'p'+solvedOn+Math.random().toString(36).slice(2,6),
+    name, tag, solvedOn,
+    stageIdx: 0, // which of Day3/10/25 is next
+    history: []
+  });
+  document.getElementById('pname').value='';
+  document.getElementById('ptag').value='';
+  save(); render();
+}
+
+function markRevised(id){
+  const p = problems.find(x=>x.id===id);
+  if(!p) return;
+  p.history.push(Date.now());
+  p.stageIdx++;
+  save(); render();
+}
+
+function remove(id){
+  problems = problems.filter(x=>x.id!==id);
+  save(); render();
+}
+
+function nextDueDate(p){
+  if(p.stageIdx >= STAGES.length) return null;
+  return p.solvedOn + STAGES[p.stageIdx]*DAY;
+}
+
+function fmt(ts){
+  return new Date(ts).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
+}
+
+function render(){
+  const now = Date.now();
+  const due=[], upcoming=[], done=[];
+  problems.forEach(p=>{
+    const nd = nextDueDate(p);
+    if(nd===null) done.push(p);
+    else if(nd<=now) due.push(p);
+    else upcoming.push(p);
+  });
+  due.sort((a,b)=>nextDueDate(a)-nextDueDate(b));
+  upcoming.sort((a,b)=>nextDueDate(a)-nextDueDate(b));
+
+  document.getElementById('stats').innerHTML = `
+    <div class="stat"><b>${problems.length}</b>Total</div>
+    <div class="stat"><b>${due.length}</b>Due now</div>
+    <div class="stat"><b>${done.length}</b>Fully revised</div>`;
+
+  const badgeFor = p => {
+    if(p.stageIdx>=STAGES.length) return '<span class="badge done">✓ done</span>';
+    const cls = ['d3','d10','d25'][p.stageIdx];
+    return `<span class="badge ${cls}">Day ${STAGES[p.stageIdx]}</span>`;
+  };
+
+  const cardHtml = (p, overdue) => `
+    <div class="card ${overdue?'overdue':''}">
+      <div class="info">
+        <div class="name">${p.name}</div>
+        <div class="meta">${p.tag} • solved ${fmt(p.solvedOn)}${nextDueDate(p)?` • due ${fmt(nextDueDate(p))}`:''}</div>
+      </div>
+      ${badgeFor(p)}
+      <div class="actions">
+        ${p.stageIdx<STAGES.length?`<button class="revise-btn" onclick="markRevised('${p.id}')">Revised (blank editor)</button>`:''}
+        <button class="del-btn" onclick="remove('${p.id}')">✕</button>
+      </div>
+    </div>`;
+
+  document.getElementById('dueList').innerHTML = due.length
+    ? due.map(p=>cardHtml(p,true)).join('') : '<div class="empty">Nothing due right now 🎉</div>';
+  document.getElementById('upcomingList').innerHTML = upcoming.length
+    ? upcoming.map(p=>cardHtml(p,false)).join('') : '<div class="empty">Add solved problems to schedule revision.</div>';
+  document.getElementById('doneList').innerHTML = done.length
+    ? done.map(p=>cardHtml(p,false)).join('') : '<div class="empty">None fully revised yet.</div>';
+}
+
+load();
+</script>
+</body>
+</html>
